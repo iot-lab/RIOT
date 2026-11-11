@@ -65,6 +65,9 @@ supported requests, `nmbs_server_poll()` is then called in a loop to handle
 the requests. With the UDP transport, the server replies to the sender of
 each request when `nanomodbus_udp_init()` is called with a `NULL` remote.
 
+`examples/networking/misc/nanomodbus` is a Modbus server on TCP and UDP
+port 502, with a client shell command.
+
 ## Configuration
 
 Client or server support, as well as individual server function codes, can be
