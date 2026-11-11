@@ -4,6 +4,9 @@ OPENTHREAD_DIR = $(RIOTBASE)/pkg/openthread
 PSEUDOMODULES += openthread_soft_ack
 # border router of the Thread network over ethos (see contrib/border_router.c)
 PSEUDOMODULES += openthread_border_router
+# SRP server of the border router, the services advertised with mDNS on the
+# ethos link
+PSEUDOMODULES += openthread_srp_server
 # CoAP secure API of OpenThread (CoAP over DTLS)
 PSEUDOMODULES += openthread_coaps
 # device type and CLI, the libraries are built by the package

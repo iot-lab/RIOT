@@ -63,3 +63,21 @@ sudo ethos_uhcpd.py m3-<id> tap<n> <prefix>::/64
 The boards with 32 KiB of RAM use 24 OpenThread message buffers instead of
 the 44 of an FTD (`OPENTHREAD_CONFIG_NUM_MESSAGE_BUFFERS`), the buffers of
 ethos take the rest.
+
+## SRP server and mDNS
+
+With the `openthread_srp_server` module, the border router is the SRP server
+of the Thread network (DNS-SD of the Thread nodes, e.g. the services of
+[Matter](../../matter/light/README.md)) and advertises the registered
+services with mDNS on the ethos link, at `fe80::2`: the hosts of the link
+discover them as local services (`avahi-browse`, `chip-tool`). It needs about
+300 KiB of flash and 120 KiB of RAM, e.g. a board of the nRF52840 class:
+
+```
+USEMODULE=openthread_srp_server make BOARD=nrf52840dk flash term
+> ot srp server host
+> ot srp server service
+```
+
+The routing manager of OpenThread is not used: the prefix of the network is
+still the one of UHCP.

@@ -23,6 +23,13 @@
  *   datagrams OpenThread gives to the host (otIp6SetReceiveCallback) are sent
  *   on the ethos link, except link-local and mesh-local ones.
  *
+ * With `openthread_srp_server`, the node is the SRP server of the Thread
+ * network and advertises the registered services with mDNS on the ethos link
+ * (advertising proxy of OpenThread): the ethos link is the infrastructure
+ * interface of OpenThread, with mDNS on UDP port 5353 of `fe80::2`. The
+ * routing manager of OpenThread is not enabled: the prefix is the one of
+ * UHCP.
+ *
  * stdio is multiplexed on the same link (stdio_ethos).
  *
  * @author      Alexandre Abadie <alexandre.abadie@inria.fr>
@@ -46,6 +53,12 @@
 #include "openthread/ip6.h"
 #include "openthread/message.h"
 #include "openthread/thread.h"
+#if IS_USED(MODULE_OPENTHREAD_SRP_SERVER)
+#include "openthread/border_routing.h"
+#include "openthread/platform/infra_if.h"
+#include "openthread/platform/mdns_socket.h"
+#include "openthread/srp_server.h"
+#endif
 #include "ot.h"
 
 #define ENABLE_DEBUG 0
@@ -63,6 +76,10 @@
 #define UHCP_REQ            (0U)
 #define UHCP_PUSH           (1U)
 #define UHCP_PERIOD_MS      (10U * MS_PER_SEC)
+#define MDNS_PORT           (5353U)
+#define UDP_HDR_LEN         (8U)
+/* index of the ethos link, the infrastructure interface of OpenThread */
+#define INFRA_IF_INDEX      (1U)
 
 /* used by stdio_ethos */
 ethos_t ethos;
@@ -84,6 +101,19 @@ static void _uhcp_handler(event_t *event);
 
 static event_t _ev_ethos_isr = { .handler = _ethos_isr_handler };
 static event_t _ev_uhcp = { .handler = _uhcp_handler };
+
+#if IS_USED(MODULE_OPENTHREAD_SRP_SERVER)
+static void _mdns_loopback_handler(event_t *event);
+
+static event_t _ev_mdns_loopback = { .handler = _mdns_loopback_handler };
+/* mDNS group */
+static const uint8_t _mdns_group[16] = { 0xff, 0x02, [15] = 0xfb };
+static bool _mdns_listening;
+/* the mDNS messages that the node sends to itself (multicast loopback),
+ * given back to OpenThread from the event queue */
+static otMessageQueue _mdns_loopback_multicast;
+static otMessageQueue _mdns_loopback_unicast;
+#endif
 
 static bool _is_link_local(const uint8_t *addr)
 {
@@ -286,6 +316,52 @@ static void _handle_uhcp(const uint8_t *udp, uint16_t len)
     _set_prefix(&uhcp[6], prefix_len);
 }
 
+#if IS_USED(MODULE_OPENTHREAD_SRP_SERVER)
+/* mDNS message of the host, to ff02::fb or fe80::2 */
+static void _handle_mdns(const uint8_t *ip, const uint8_t *udp, uint16_t len)
+{
+    otInstance *ot = openthread_get_instance();
+    uint16_t udp_len = byteorder_bebuftohs(&udp[4]);
+    otPlatMdnsAddressInfo info;
+
+    if (!_mdns_listening || (udp_len <= UDP_HDR_LEN) || (udp_len > len)) {
+        return;
+    }
+    otMessage *msg = otIp6NewMessage(ot, NULL);
+
+    if (msg == NULL) {
+        DEBUG("openthread_br: no message buffer for mDNS\n");
+        return;
+    }
+    if (otMessageAppend(msg, &udp[UDP_HDR_LEN], udp_len - UDP_HDR_LEN) != OT_ERROR_NONE) {
+        otMessageFree(msg);
+        return;
+    }
+    memset(&info, 0, sizeof(info));
+    memcpy(info.mAddress.mFields.m8, &ip[8], sizeof(info.mAddress.mFields.m8));
+    info.mPort = byteorder_bebuftohs(&udp[0]);
+    info.mInfraIfIndex = INFRA_IF_INDEX;
+    /* OpenThread frees the message */
+    otPlatMdnsHandleReceive(ot, msg, ip[24] != 0xff, &info);
+}
+#endif
+
+/* UDP datagram of the host to the node on the ethos link */
+static void _handle_udp(const uint8_t *ip, const uint8_t *udp, uint16_t len)
+{
+    uint16_t dst_port = byteorder_bebuftohs(&udp[2]);
+
+    (void)ip;
+    if (dst_port == UHCP_PORT) {
+        _handle_uhcp(udp, len);
+    }
+#if IS_USED(MODULE_OPENTHREAD_SRP_SERVER)
+    else if (dst_port == MDNS_PORT) {
+        _handle_mdns(ip, udp, len);
+    }
+#endif
+}
+
 /* IPv6 datagram of the host */
 static void _handle_ipv6(uint8_t *ip, size_t len)
 {
@@ -304,9 +380,8 @@ static void _handle_ipv6(uint8_t *ip, size_t len)
             && !memcmp(&payload[8], _ll_addr, 16)) {
             _send_na(ip);
         }
-        else if ((proto == PROTO_UDP) && (payload_len >= 8)
-                 && (byteorder_bebuftohs(&payload[2]) == UHCP_PORT)) {
-            _handle_uhcp(payload, payload_len);
+        else if ((proto == PROTO_UDP) && (payload_len >= UDP_HDR_LEN)) {
+            _handle_udp(ip, payload, payload_len);
         }
         return;
     }
@@ -411,6 +486,166 @@ static void _uhcp_timer_cb(void *arg)
     event_post(openthread_get_evq(), &_ev_uhcp);
 }
 
+#if IS_USED(MODULE_OPENTHREAD_SRP_SERVER)
+/* infrastructure interface: the ethos link, the node is fe80::2 on it */
+bool otPlatInfraIfHasAddress(otInstance *instance, uint32_t if_index, const otIp6Address *addr)
+{
+    (void)instance;
+    return (if_index == INFRA_IF_INDEX) && !memcmp(addr->mFields.m8, _ll_addr, sizeof(_ll_addr));
+}
+
+/* the routing manager of OpenThread is not enabled (the prefix is the one of
+ * UHCP): OpenThread sends no Router Solicitations nor Advertisements */
+otError otPlatInfraIfSendIcmp6Nd(otInstance *instance, uint32_t if_index,
+                                 const otIp6Address *dst, const uint8_t *buf, uint16_t len)
+{
+    (void)instance;
+    (void)if_index;
+    (void)dst;
+    (void)buf;
+    (void)len;
+    return OT_ERROR_FAILED;
+}
+
+otError otPlatInfraIfDiscoverNat64Prefix(otInstance *instance, uint32_t if_index)
+{
+    (void)instance;
+    (void)if_index;
+    return OT_ERROR_NOT_IMPLEMENTED;
+}
+
+otError otPlatGetInfraIfLinkLayerAddress(otInstance *instance, uint32_t if_index,
+                                         otPlatInfraIfLinkLayerAddress *addr)
+{
+    (void)instance;
+    (void)if_index;
+    memcpy(addr->mAddress, ethos.mac_addr, sizeof(ethos.mac_addr));
+    addr->mLength = sizeof(ethos.mac_addr);
+    return OT_ERROR_NONE;
+}
+
+/* mDNS socket on the ethos link: fe80::2 is the only address of the node */
+otError otPlatMdnsSetListeningEnabled(otInstance *instance, bool enable, uint32_t if_index)
+{
+    otIp6Address addr;
+
+    _mdns_listening = enable;
+    otPlatMdnsHandleHostAddressRemoveAll(instance, if_index);
+    if (enable) {
+        memcpy(addr.mFields.m8, _ll_addr, sizeof(_ll_addr));
+        otPlatMdnsHandleHostAddressEvent(instance, &addr, true, if_index);
+    }
+    return OT_ERROR_NONE;
+}
+
+/* UDP datagram from port 5353 of fe80::2 to @p dst on the ethos link */
+static void _mdns_send(otMessage *msg, const uint8_t *dst, uint16_t port)
+{
+    uint16_t len = otMessageGetLength(msg);
+    uint8_t *udp = &_frame[ETH_HDR_LEN + IPV6_HDR_LEN];
+    uint8_t dst_mac[6];
+
+    if (UDP_HDR_LEN + len > IPV6_MTU - IPV6_HDR_LEN) {
+        DEBUG("openthread_br: mDNS message too long (%u)\n", len);
+        return;
+    }
+    if (dst[0] == 0xff) {
+        _multicast_mac(dst_mac, dst);
+    }
+    else if (_host_mac_known) {
+        memcpy(dst_mac, _host_mac, sizeof(dst_mac));
+    }
+    else {
+        return;
+    }
+    len += UDP_HDR_LEN;
+    _ipv6_header(dst_mac, dst, len, PROTO_UDP, 255);
+    udp[0] = MDNS_PORT >> 8;
+    udp[1] = MDNS_PORT & 0xff;
+    udp[2] = port >> 8;
+    udp[3] = port & 0xff;
+    udp[4] = len >> 8;
+    udp[5] = len & 0xff;
+    udp[6] = 0;
+    udp[7] = 0;
+    otMessageRead(msg, 0, &udp[UDP_HDR_LEN], len - UDP_HDR_LEN);
+    uint16_t csum = _upper_csum(&_frame[ETH_HDR_LEN], udp, len, PROTO_UDP);
+
+    /* a zero UDP checksum is not allowed over IPv6 */
+    if (csum == 0) {
+        csum = 0xffff;
+    }
+    udp[6] = csum >> 8;
+    udp[7] = csum & 0xff;
+    _send_frame(ETH_HDR_LEN + IPV6_HDR_LEN + len);
+}
+
+void otPlatMdnsSendMulticast(otInstance *instance, otMessage *msg, uint32_t if_index)
+{
+    (void)instance;
+    (void)if_index;
+    _mdns_send(msg, _mdns_group, MDNS_PORT);
+    /* multicast loopback: the node receives its own message too */
+    otMessageQueueEnqueue(&_mdns_loopback_multicast, msg);
+    event_post(openthread_get_evq(), &_ev_mdns_loopback);
+}
+
+void otPlatMdnsSendUnicast(otInstance *instance, otMessage *msg, const otPlatMdnsAddressInfo *addr)
+{
+    (void)instance;
+    if (!memcmp(addr->mAddress.mFields.m8, _ll_addr, sizeof(_ll_addr))) {
+        otMessageQueueEnqueue(&_mdns_loopback_unicast, msg);
+        event_post(openthread_get_evq(), &_ev_mdns_loopback);
+        return;
+    }
+    _mdns_send(msg, addr->mAddress.mFields.m8, addr->mPort);
+    otMessageFree(msg);
+}
+
+static void _mdns_loopback_receive(otMessageQueue *queue, bool unicast)
+{
+    otInstance *ot = openthread_get_instance();
+    otPlatMdnsAddressInfo info;
+    otMessage *msg;
+
+    memset(&info, 0, sizeof(info));
+    memcpy(info.mAddress.mFields.m8, _ll_addr, sizeof(_ll_addr));
+    info.mPort = MDNS_PORT;
+    info.mInfraIfIndex = INFRA_IF_INDEX;
+    while ((msg = otMessageQueueGetHead(queue)) != NULL) {
+        otMessageQueueDequeue(queue, msg);
+        if (_mdns_listening) {
+            otPlatMdnsHandleReceive(ot, msg, unicast, &info);
+        }
+        else {
+            otMessageFree(msg);
+        }
+    }
+}
+
+static void _mdns_loopback_handler(event_t *event)
+{
+    (void)event;
+    _mdns_loopback_receive(&_mdns_loopback_multicast, false);
+    _mdns_loopback_receive(&_mdns_loopback_unicast, true);
+}
+
+/* SRP server and mDNS of OpenThread on the ethos link */
+static void _srp_server_init(otInstance *instance)
+{
+    otMessageQueueInit(&_mdns_loopback_multicast);
+    otMessageQueueInit(&_mdns_loopback_unicast);
+    /* the infrastructure interface is running: OpenThread enables mDNS on it
+     * and the advertising proxy of the SRP server, the routing manager stays
+     * disabled */
+    if (otBorderRoutingInit(instance, INFRA_IF_INDEX, true) != OT_ERROR_NONE) {
+        puts("openthread_br: cannot initialize the infrastructure interface");
+        return;
+    }
+    otSrpServerSetEnabled(instance, true);
+}
+#endif
+
 void openthread_border_router_init(otInstance *instance)
 {
     ethos_setup(&ethos, &ethos_params[0], 0, _inbuf, sizeof(_inbuf));
@@ -425,4 +660,8 @@ void openthread_border_router_init(otInstance *instance)
 
     _uhcp_timer.callback = _uhcp_timer_cb;
     event_post(openthread_get_evq(), &_ev_uhcp);
+
+#if IS_USED(MODULE_OPENTHREAD_SRP_SERVER)
+    _srp_server_init(instance);
+#endif
 }

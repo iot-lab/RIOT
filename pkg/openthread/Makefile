@@ -57,6 +57,18 @@ OT_SLAAC ?= ON
 OT_PING_SENDER ?= ON
 
 OT_PLATFORM_DEFINES = OPENTHREAD_SETTINGS_RAM=1
+
+# SRP server of the border router with openthread_srp_server: the advertising
+# proxy publishes the registered services with the mDNS of OpenThread on the
+# infrastructure interface (the ethos link) of its border routing, the
+# routing manager is not enabled (see contrib/border_router.c)
+ifneq (,$(filter openthread_srp_server,$(USEMODULE)))
+  OT_SRP_SERVER ?= ON
+  OT_ECDSA ?= ON
+endif
+
+OT_SRP_SERVER ?= OFF
+OT_ECDSA ?= OFF
 # cmake list
 OT_EMPTY :=
 OT_SPACE := $(OT_EMPTY) $(OT_EMPTY)
@@ -129,6 +141,12 @@ OT_CMAKE_OPTIONS = \
   -DOT_PING_SENDER=$(OT_PING_SENDER) \
   -DOT_SLAAC=$(OT_SLAAC) \
   -DOT_TCP=OFF \
+  -DOT_SRP_SERVER=$(OT_SRP_SERVER) \
+  -DOT_SRP_ADV_PROXY=$(OT_SRP_SERVER) \
+  -DOT_BORDER_ROUTING=$(OT_SRP_SERVER) \
+  -DOT_MDNS=$(OT_SRP_SERVER) \
+  -DOT_SERVICE=$(OT_SRP_SERVER) \
+  -DOT_ECDSA=$(OT_ECDSA) \
   -DOT_PLATFORM_DEFINES="$(subst $(OT_SPACE),;,$(strip $(OT_PLATFORM_DEFINES)))"
 
 # the options and the source directory of the build: it is configured again

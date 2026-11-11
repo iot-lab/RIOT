@@ -45,6 +45,10 @@
  * `gnrc_border_router` (`ethos_uhcpd.py`, `start_network.sh`): the prefix
  * of the host is published as an on-mesh prefix with a default route.
  *
+ * With `openthread_srp_server`, the border router is also the SRP server of
+ * the Thread network and advertises the registered services with mDNS on the
+ * ethos link (see contrib/border_router.c).
+ *
  * With `openthread_coaps`, the CoAP secure API of OpenThread is built (CoAP
  * over DTLS, `otCoapSecure*`, with a PSK or X.509 certificates), and the
  * `coaps` commands of the CLI.

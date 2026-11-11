@@ -28,6 +28,10 @@ ifneq (,$(filter openthread_cli_%,$(USEMODULE)))
   USEMODULE += shell_cmds_default
 endif
 
+ifneq (,$(filter openthread_srp_server,$(USEMODULE)))
+  USEMODULE += openthread_border_router
+endif
+
 ifneq (,$(filter openthread_border_router,$(USEMODULE)))
   ifeq (,$(filter openthread_ftd,$(USEMODULE)))
     $(error openthread_border_router needs openthread_ftd)
