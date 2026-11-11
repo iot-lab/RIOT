@@ -47,7 +47,9 @@ or `ot help`.
 
 The application calls the OpenThread API in the thread of OpenThread: in the
 handler of an event posted to the event queue of the package
-(`openthread_get_evq()`), see the `main.c` of the ftd and mtd examples.
+(`openthread_get_evq()`), see the `main.c` of the ftd and mtd examples. A
+stack running in its own thread, e.g. Matter, calls it between
+`openthread_lock()` and `openthread_unlock()`.
 
 ## Native
 

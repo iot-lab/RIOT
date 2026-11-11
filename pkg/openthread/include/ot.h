@@ -78,6 +78,8 @@
  * @author      Baptiste Clenet <bapclenet@gmail.com>
  */
 
+#include <stdbool.h>
+
 #include "event.h"
 #include "net/ieee802154/radio.h"
 #include "openthread/instance.h"
@@ -186,6 +188,29 @@ event_queue_t *openthread_get_evq(void);
  * @return  pointer to the OpenThread instance
  */
 otInstance *openthread_get_instance(void);
+
+/**
+ * @brief   Lock OpenThread to call its API from another thread than the
+ *          OpenThread thread
+ *
+ * The OpenThread thread holds the lock while it handles an event (tasklets,
+ * alarms, radio). The lock is recursive.
+ */
+void openthread_lock(void);
+
+/**
+ * @brief   Try to lock OpenThread
+ *
+ * @retval  true    the lock is held by the calling thread
+ * @retval  false   another thread holds the lock
+ */
+bool openthread_trylock(void);
+
+/**
+ * @brief   Unlock OpenThread, locked with @ref openthread_lock or
+ *          @ref openthread_trylock
+ */
+void openthread_unlock(void);
 
 /**
  * @brief   Bootstrap OpenThread: initialize the radio and start the

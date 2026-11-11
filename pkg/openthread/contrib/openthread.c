@@ -19,6 +19,7 @@
 
 #include "event.h"
 #include "kernel_defines.h"
+#include "rmutex.h"
 #include "thread.h"
 
 #include "openthread/dataset.h"
@@ -65,6 +66,9 @@
 
 static otInstance *_instance;
 static event_queue_t _queue;
+/* held by the OpenThread thread while it handles an event, and by the
+ * other threads which call the OpenThread API (openthread_lock()) */
+static rmutex_t _lock = RMUTEX_INIT;
 static ieee802154_dev_t _radio;
 static char _stack[OPENTHREAD_STACKSIZE];
 
@@ -86,6 +90,21 @@ static socket_zep_t _socket_zep;
 event_queue_t *openthread_get_evq(void)
 {
     return &_queue;
+}
+
+void openthread_lock(void)
+{
+    rmutex_lock(&_lock);
+}
+
+bool openthread_trylock(void)
+{
+    return rmutex_trylock(&_lock) == 1;
+}
+
+void openthread_unlock(void)
+{
+    rmutex_unlock(&_lock);
 }
 
 otInstance *openthread_get_instance(void)
@@ -210,7 +229,14 @@ static void *_openthread_thread(void *arg)
 #  endif
 #endif
 
-    event_loop(&_queue);
+    /* event_loop() with the lock held by the handlers */
+    while (1) {
+        event_t *event = event_wait(&_queue);
+
+        rmutex_lock(&_lock);
+        event->handler(event);
+        rmutex_unlock(&_lock);
+    }
 
     return NULL;
 }
