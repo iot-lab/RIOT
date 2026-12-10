@@ -1,21 +1,25 @@
 USEMODULE += cpp11-compat
 
 USEPKG += flatbuffers
-USEPKG += gemmlowp
-USEPKG += ruy
 
-USEMODULE += tflite-c
-USEMODULE += tflite-core-api
-USEMODULE += tflite-core-c
-USEMODULE += tflite-kernels
-USEMODULE += tflite-kernels-internal
-USEMODULE += tflite-kernels-internal-reference
 USEMODULE += tflite-micro
 USEMODULE += tflite-micro-arena_allocator
 USEMODULE += tflite-micro-kernels
+USEMODULE += tflite-micro-kernels-internal
 USEMODULE += tflite-micro-memory-planner
-USEMODULE += tflite-micro-tflite_bridge
-USEMODULE += tflite-schema
+
+# Use the CMSIS-NN optimized kernels on Cortex-M CPUs, unless the application
+# disables them with DISABLE_MODULE += tflite-micro-kernels-cmsis_nn.
+# CMSIS-NN doesn't build with LLVM (see pkg/cmsis-nn).
+ifneq (,$(filter cortex-m%,$(CPU_CORE)))
+  ifneq (llvm,$(TOOLCHAIN))
+    USEMODULE += $(filter-out $(DISABLE_MODULE),tflite-micro-kernels-cmsis_nn)
+  endif
+endif
+
+ifneq (,$(filter tflite-micro-kernels-cmsis_nn,$(USEMODULE)))
+  USEPKG += cmsis-nn
+endif
 
 # This package doesn't work on riscv
 FEATURES_BLACKLIST += arch_riscv
