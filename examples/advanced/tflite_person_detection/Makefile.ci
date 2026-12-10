@@ -1,0 +1,8 @@
+# Only build for a limited number of boards during CI as tflite-micro takes a
+# lot of resources to build (same as tests/pkg/tflite-micro).
+ifeq (1,$(RIOT_CI_BUILD))
+  BOARDS_SUPPORTED = native32 native64 nrf52840dk nrf5340dk-app nucleo-h753zi same54-xpro
+endif
+
+# Note: as the number of boards has been artificially limited for CI, there is no
+#       BOARD_INSUFFICIENT_MEMORY variable here that you'd usually expect.

@@ -1,0 +1,2 @@
+# Copied from the tflite-micro package at build time
+person_detect.tflite

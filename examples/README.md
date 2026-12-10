@@ -169,6 +169,7 @@ Here is a quick overview of the examples available in the RIOT:
 | [xipfs_minimal_example](./advanced/xipfs/xipfs_minimal_example/README.md) | This example demonstrates a simple usage of XiPFS for creating and executing an executable file. |
 | [xipfs_memory_image_example](./advanced/xipfs/xipfs_memory_image_example/README.md) | This example demonstrates how to embed a pre-made off-board XiPFS mount point memory image. |
 | [xipfs_complete_example](./advanced/xipfs/xipfs_complete_example/README.md) | This example demonstrates how to use various XiPFS mount points from code. |
+| [tflite_person_detection](./advanced/tflite_person_detection/README.md) | This example runs the TensorFlow Lite Micro person detection model on images sent over the serial port by a Python script, and reports the inference duration. |
 
 ## Examples from Guides
 
